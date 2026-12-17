@@ -1,9 +1,11 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import LabelPreview from "./components/LabelPreview";
 import { createSscc, incrementNumericString, validateCompanyPrefix } from "./services/sscc";
 import { normalizeGtin, validateBestBeforeDate, validateItemCount } from "./services/gs1";
 import { downloadLabelsPdf } from "./services/pdf";
 import type { GeneratorInput, LabelDetails } from "./types";
+
+const STORAGE_KEY = "sscc-generator-settings";
 
 const initial: GeneratorInput = {
   companyPrefix: "",
@@ -17,11 +19,52 @@ const initial: GeneratorInput = {
   description: "",
 };
 
+type SavedSettings = Pick<GeneratorInput, "companyPrefix" | "extensionDigit" | "startingSerial" | "company">;
+
+function readSavedSettings(): { settings: Partial<SavedSettings>; error: string } {
+  try {
+    const stored = window.localStorage.getItem(STORAGE_KEY);
+    if (!stored) return { settings: {}, error: "" };
+
+    const parsed: unknown = JSON.parse(stored);
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+      throw new Error("Saved settings have an invalid format.");
+    }
+
+    const values = parsed as Record<string, unknown>;
+    const settings: Partial<SavedSettings> = {};
+    if (typeof values.companyPrefix === "string") settings.companyPrefix = values.companyPrefix;
+    if (typeof values.extensionDigit === "string") settings.extensionDigit = values.extensionDigit;
+    if (typeof values.startingSerial === "string") settings.startingSerial = values.startingSerial;
+    if (typeof values.company === "string") settings.company = values.company;
+    return { settings, error: "" };
+  } catch {
+    return { settings: {}, error: "Saved settings could not be loaded from this browser." };
+  }
+}
+
 export default function App() {
-  const [form, setForm] = useState<GeneratorInput>(initial);
+  const [savedSettings] = useState(readSavedSettings);
+  const [form, setForm] = useState<GeneratorInput>(() => ({ ...initial, ...savedSettings.settings }));
   const [labels, setLabels] = useState<LabelDetails[]>([]);
   const [error, setError] = useState("");
+  const [storageError, setStorageError] = useState(savedSettings.error);
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    try {
+      const settings: SavedSettings = {
+        companyPrefix: form.companyPrefix,
+        extensionDigit: form.extensionDigit,
+        startingSerial: form.startingSerial,
+        company: form.company,
+      };
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(settings));
+      setStorageError("");
+    } catch {
+      setStorageError("Settings could not be saved to this browser.");
+    }
+  }, [form.companyPrefix, form.extensionDigit, form.startingSerial, form.company]);
 
   const update = <K extends keyof GeneratorInput>(key: K, value: GeneratorInput[K]) => {
     setForm((current) => ({ ...current, [key]: value }));
@@ -155,11 +198,12 @@ export default function App() {
               onChange={(e) => update("description", e.target.value)} />
           </div>
           {error && <div className="error-message" role="alert">{error}</div>}
+          {storageError && <div className="error-message" role="alert">{storageError}</div>}
           <button className="button button-primary full-width" onClick={generate}>Generate preview</button>
           <button className="button button-secondary full-width" onClick={exportPdf} disabled={busy}>
             {busy ? "Preparing PDF…" : `Download A6 PDF${previewCount > 1 ? ` (${previewCount} pages)` : ""}`}
           </button>
-          <p className="form-footnote">SSCC serial numbers are generated locally in this browser. Keep a controlled record of issued numbers to avoid reuse.</p>
+          <p className="form-footnote">Your GS1 company prefix, extension digit, starting serial reference, and sender name are saved in this browser. Keep a controlled record of issued numbers to avoid reuse.</p>
         </section>
 
         <LabelPreview label={previewLabel} />
